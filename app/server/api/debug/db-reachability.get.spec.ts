@@ -13,6 +13,10 @@ import type { H3Event } from 'h3'
  */
 const createConnection = vi.hoisted(() => vi.fn())
 vi.mock(import('mysql2/promise'), () => ({ createConnection }))
+vi.mock(import('node:os'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  hostname: () => 'pve02-test',
+}))
 
 vi.mock(import('#app/nuxt'), async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -20,6 +24,15 @@ vi.mock(import('#app/nuxt'), async (importOriginal) => ({
 }))
 
 const DB = { host: 'db.example.org', port: 3307, user: 'koop', password: 'pw', database: 'koop' }
+
+function fakeConn(user: unknown = 'koop@203.0.113.7') {
+  return {
+    query: vi.fn(async () => Promise.resolve([[{ user }], []])),
+    end: vi.fn(async () => Promise.resolve()),
+  }
+}
+
+const fetchMock = vi.fn()
 
 function fail(code: unknown, message = 'Access denied for user koop@203.0.113.7') {
   return Object.assign(new Error(message), { code })
@@ -43,7 +56,10 @@ function headerOf(event: H3Event, name: string): unknown {
 
 beforeEach(() => {
   createConnection.mockReset()
-  createConnection.mockResolvedValue({ end: vi.fn(async () => Promise.resolve()) })
+  createConnection.mockImplementation(async () => Promise.resolve(fakeConn()))
+  fetchMock.mockReset()
+  fetchMock.mockResolvedValue(new Response('203.0.113.7\n'))
+  vi.stubGlobal('fetch', fetchMock)
   globalThis.useRuntimeConfig = (() => ({ db: DB })) as never
   vi.stubEnv('DB_PROBE_TARGETS', '192.0.2.1, 192.0.2.2')
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -52,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -90,7 +107,7 @@ describe('GET /api/debug/db-reachability', () => {
 
   it('answers yes/no per target as uncached plain text with a timestamp', async () => {
     createConnection
-      .mockResolvedValueOnce({ end: vi.fn(async () => Promise.resolve()) })
+      .mockResolvedValueOnce(fakeConn())
       .mockRejectedValueOnce(fail('ETIMEDOUT'))
     const { default: handler } = await load()
 
@@ -98,7 +115,8 @@ describe('GET /api/debug/db-reachability', () => {
 
     expect(body).toBe(
       'Geprüft: 2026-12-05T04:09:17.000Z\n' +
-        '192.0.2.1:3307  ja\n' +
+        'Quelle:  pve02-test, öffentliche IPv4 203.0.113.7\n' +
+        '192.0.2.1:3307  ja (MySQL sieht die Verbindung von 203.0.113.7)\n' +
         '192.0.2.2:3307  nein (keine Antwort beim Verbindungsaufbau (Pakete werden verworfen))\n',
     )
     expect(headerOf(event, 'content-type')).toBe('text/plain; charset=utf-8')
@@ -106,13 +124,63 @@ describe('GET /api/debug/db-reachability', () => {
   })
 
   it('closes the connection after a successful login', async () => {
-    const end = vi.fn(async () => Promise.resolve())
-    createConnection.mockResolvedValue({ end })
+    const conn = fakeConn()
+    createConnection.mockResolvedValue(conn)
     const { default: handler } = await load()
 
     await call(handler)
 
-    expect(end).toHaveBeenCalledTimes(2)
+    expect(conn.end).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes the connection even when asking for the seen address fails', async () => {
+    vi.stubEnv('DB_PROBE_TARGETS', '192.0.2.1')
+    const conn = fakeConn()
+    conn.query.mockRejectedValue(fail('PROTOCOL_CONNECTION_LOST'))
+    createConnection.mockResolvedValue(conn)
+    const { default: handler } = await load()
+
+    const { body } = await call(handler)
+
+    expect(body).toContain('192.0.2.1:3307  nein (PROTOCOL_CONNECTION_LOST)')
+    expect(conn.end).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['without a host part', 'koop'],
+    ['when the server returns no user', null],
+  ])('answers a plain yes %s, never the user name', async (_, user) => {
+    vi.stubEnv('DB_PROBE_TARGETS', '192.0.2.1')
+    createConnection.mockResolvedValue(fakeConn(user))
+    const { default: handler } = await load()
+
+    const { body } = await call(handler)
+
+    expect(body).toContain('192.0.2.1:3307  ja\n')
+    expect(body).not.toContain('koop')
+  })
+
+  it('asks an outside echo service for the public IPv4, with a timeout', async () => {
+    const { default: handler, PUBLIC_IP_URL } = await load()
+
+    await call(handler)
+
+    expect(fetchMock).toHaveBeenCalledWith(PUBLIC_IP_URL, {
+      signal: expect.any(AbortSignal) as AbortSignal,
+    })
+  })
+
+  it.each([
+    ['the service fails', () => fetchMock.mockRejectedValue(new Error('offline'))],
+    ['the service errors', () => fetchMock.mockResolvedValue(new Response('x', { status: 503 }))],
+    ['the answer is no IPv4', () => fetchMock.mockResolvedValue(new Response('<html>'))],
+  ])('reports the public IP as unknown when %s', async (_, arrange) => {
+    arrange()
+    const { default: handler } = await load()
+
+    const { body } = await call(handler)
+
+    expect(body).toContain('Quelle:  pve02-test, öffentliche IPv4 unbekannt\n')
   })
 
   it.each([

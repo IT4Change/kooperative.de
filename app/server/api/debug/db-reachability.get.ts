@@ -1,3 +1,5 @@
+import { hostname } from 'node:os'
+
 import { createConnection } from 'mysql2/promise'
 
 /**
@@ -15,10 +17,17 @@ import { createConnection } from 'mysql2/promise'
  * the source host and blocks it after max_connect_errors (default 100), which
  * would lock out the app itself; a successful login resets that counter.
  * Results are cached for CACHE_MS so reloading the page cannot add up either.
+ *
+ * The report names the source, since a firewall rule is about the address the
+ * packets leave with: the machine's hostname and its public IPv4 as an outside
+ * echo service sees it (behind NAT the local address says nothing), and on a
+ * successful login the address MySQL itself saw the connection come from.
  */
 
 export const CACHE_MS = 30_000
 const CONNECT_TIMEOUT_MS = 5_000
+export const PUBLIC_IP_URL = 'https://ipv4.icanhazip.com'
+const PUBLIC_IP_TIMEOUT_MS = 3_000
 
 /** Error codes mapped to what they say about the path to the server. */
 const REASONS: Record<string, string> = {
@@ -43,8 +52,16 @@ async function probe(host: string, port: number): Promise<string> {
       database,
       connectTimeout: CONNECT_TIMEOUT_MS,
     })
-    await conn.end()
-    return 'ja'
+    try {
+      // USER() is "user@host" with the host as the server saw it; only the
+      // host part is shown, the user name stays out of the report.
+      const [rows] = await conn.query('SELECT USER() AS user')
+      const user = (rows as { user?: unknown }[])[0]?.user
+      const seenAs = typeof user === 'string' ? user.split('@')[1] : undefined
+      return seenAs ? `ja (MySQL sieht die Verbindung von ${seenAs})` : 'ja'
+    } finally {
+      await conn.end()
+    }
   } catch (err) {
     // Only the code is shown: messages carry user names and addresses.
     const code = (err as { code?: unknown }).code
@@ -53,14 +70,30 @@ async function probe(host: string, port: number): Promise<string> {
   }
 }
 
+async function publicIp(): Promise<string> {
+  try {
+    const res = await fetch(PUBLIC_IP_URL, { signal: AbortSignal.timeout(PUBLIC_IP_TIMEOUT_MS) })
+    const ip = res.ok ? (await res.text()).trim() : ''
+    return /^[\d.]+$/.test(ip) ? ip : 'unbekannt'
+  } catch {
+    return 'unbekannt'
+  }
+}
+
 let cached: { at: number; report: Promise<string> } | null = null
 
 async function buildReport(targets: string[], port: number): Promise<string> {
   const checkedAt = new Date().toISOString()
-  const lines = await Promise.all(
-    targets.map(async (host) => `${host}:${String(port)}  ${await probe(host, port)}`),
-  )
-  return [`Geprüft: ${checkedAt}`, ...lines, ''].join('\n')
+  const [source, ...lines] = await Promise.all([
+    publicIp(),
+    ...targets.map(async (host) => `${host}:${String(port)}  ${await probe(host, port)}`),
+  ])
+  return [
+    `Geprüft: ${checkedAt}`,
+    `Quelle:  ${hostname()}, öffentliche IPv4 ${source}`,
+    ...lines,
+    '',
+  ].join('\n')
 }
 
 export default defineEventHandler(async (event) => {
