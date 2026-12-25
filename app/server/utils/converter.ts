@@ -154,7 +154,8 @@ function parseVariant(name: string): ParsedVariant | null {
   return null
 }
 
-function stripHtml(html: string | null): string {
+/** The plain text the storefront shows for a legacy HTML field. */
+export function stripHtml(html: string | null): string {
   if (!html) return ''
   return html
     .replace(/<br\s*\/?>/gi, ' ')
