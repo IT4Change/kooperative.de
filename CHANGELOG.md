@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.14.0](https://github.com/IT4Change/kooperative.de/compare/v0.13.0...v0.14.0) (2026-12-25)
+
+
+### Features
+
+* **app:** category order maintained in the admin via sort_order ([#89](https://github.com/IT4Change/kooperative.de/issues/89)) ([5d4ee37](https://github.com/IT4Change/kooperative.de/commit/5d4ee37dfc33b62352cc14aa4be365a13a66489a))
+* **app:** legal text editor scrolls text and preview in step ([#90](https://github.com/IT4Change/kooperative.de/issues/90)) ([5115b41](https://github.com/IT4Change/kooperative.de/commit/5115b4152d8afe5896bb5c0348758cac1284e816))
+* **app:** manage categories and product category in the admin ([#88](https://github.com/IT4Change/kooperative.de/issues/88)) ([c66f8f0](https://github.com/IT4Change/kooperative.de/commit/c66f8f09e76316d2736698c500f78a897ea87ffc))
+* **app:** show everything the legacy record holds on the admin product page ([#93](https://github.com/IT4Change/kooperative.de/issues/93)) ([d8b1e73](https://github.com/IT4Change/kooperative.de/commit/d8b1e73581dc76fe5a55eee238c99c3ac43a5378))
+
+
+### Bug Fixes
+
+* **app:** migration 009 puts the Karten behind Poster in Papeterie ([#92](https://github.com/IT4Change/kooperative.de/issues/92)) ([8bc77ec](https://github.com/IT4Change/kooperative.de/commit/8bc77ecef6f1afd42ff2f9982b769d20367c2947))
+
 ## [0.13.0](https://github.com/IT4Change/kooperative.de/compare/v0.12.0...v0.13.0) (2026-11-25)
 
 
