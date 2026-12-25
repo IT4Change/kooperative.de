@@ -267,7 +267,50 @@ describe('GET /admin/api/products', () => {
       active: false,
       ordered: 0,
       quantity: 0,
+      categoryIds: [],
     })
+  })
+
+  it('limits the list to one category on request', async () => {
+    const db = useMockDb([{ match: 'COUNT(*)', rows: [{ total: 0 }] }])
+
+    await callHandler(productList, { url: '/admin/api/products?category=29&q=karte' })
+
+    expect(db.sql(0)).toContain('f.categories_id = ?')
+    expect(db.calls[0].params).toStrictEqual([29, '%karte%', '%karte%'])
+  })
+
+  it('ignores a category filter that is no id', async () => {
+    const db = useMockDb([{ match: 'COUNT(*)', rows: [{ total: 0 }] }])
+
+    await callHandler(productList, { url: '/admin/api/products?category=abc' })
+
+    expect(db.sql(0)).not.toContain('products_to_categories')
+  })
+
+  it('attaches the category ids of the listed products only', async () => {
+    const db = useMockDb([
+      { match: 'COUNT(*) AS total', rows: [{ total: 2 }] },
+      {
+        match: 'FROM products_to_categories',
+        rows: [
+          { products_id: 7, categories_id: 24 },
+          { products_id: 7, categories_id: '41' },
+        ],
+      },
+      {
+        match: 'FROM products p',
+        rows: [
+          { products_id: 7, products_status: 1 },
+          { products_id: 8, products_status: 1 },
+        ],
+      },
+    ])
+
+    const result = await callHandler<{ products: { categoryIds: number[] }[] }>(productList)
+
+    expect(result.products.map((p) => p.categoryIds)).toStrictEqual([[24, 41], []])
+    expect(db.calls[2].params).toStrictEqual([7, 8])
   })
 
   it('converts the DECIMAL price into a number', async () => {

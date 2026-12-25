@@ -42,7 +42,8 @@ describe('navigation', () => {
     expect(navLabels(wrapper)).toStrictEqual([
       'Übersicht',
       'Bestellungen',
-      'Produkte nur Anzeige',
+      'Produkte',
+      'Kategorien',
       'Kunden nur Anzeige',
       'Rechtstexte',
     ])
@@ -51,7 +52,13 @@ describe('navigation', () => {
   it('marks the section of the current route', async () => {
     const wrapper = await mount('/admin/products')
 
-    expect(label(activeLink(wrapper)!)).toBe('Produkte nur Anzeige')
+    expect(label(activeLink(wrapper)!)).toBe('Produkte')
+  })
+
+  it('keeps the product entry lit on a product page', async () => {
+    const wrapper = await mount('/admin/products/1139')
+
+    expect(label(activeLink(wrapper)!)).toBe('Produkte')
   })
 
   it('keeps the order entry lit on a detail page', async () => {

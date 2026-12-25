@@ -235,15 +235,46 @@ Admin unter **Rechtstexte** (`app/server/utils/legalText.ts`, alle Writes über 
 **Der Alt-Shop liest diese Tabellen** (nur lesend) über die Patches in `legacy-shop/` —
 Live-Schalten wirkt in beiden Shops. Siehe `legacy-shop/README.md`.
 
+### 4e. Admin: Kategorien und Produkt-Zuordnung
+
+Zentral über `app/server/utils/categoryAdmin.ts`, alle Writes über `dbWrite`. Wirkt in
+**beiden Shops** (gemeinsame Tabellen). Nach jedem Write wird der Katalog-Cache
+verworfen (`invalidateCatalog`), der neue Shop zeigt die Änderung sofort.
+
+**Kategorie umbenennen/verschieben** — `POST /admin/api/categories/:id` (`{ name?, parentId? }`):
+
+- **UPDATE `categories_description` SET `categories_name` WHERE `categories_id` = :id AND
+  `language_id` = 2** — bzw. **INSERT** dieser Zeile, falls die Kategorie keine deutsche
+  Beschreibung hat. `categories_seo_url` bleibt unverändert.
+- **UPDATE `categories` SET `parent_id` (nur beim Verschieben), `last_modified` = NOW()
+  WHERE `categories_id` = :id** — `sort_order` bleibt unverändert.
+- Abgelehnt werden: Verschieben unter sich selbst oder eine eigene Unterkategorie (der
+  Katalog baut die Pfade rekursiv auf und käme aus einem Zyklus nicht heraus), ein Name,
+  der denselben Pfad-Slug wie eine andere Kategorie ergäbe, und Namen über 32 Zeichen oder
+  außerhalb von latin1.
+
+**Produkt in eine Kategorie verschieben** — `POST /admin/api/products/:id/category` (`{ categoryId }`):
+
+- **INSERT INTO `products_to_categories`** (`products_id, categories_id`), falls noch nicht
+  verlinkt, **danach DELETE** aller übrigen Zeilen des Produkts (je `products_id` +
+  `categories_id`). Reihenfolge bewusst: MyISAM kennt keine Transaktionen, ein Abbruch
+  hinterlässt das Produkt höchstens in einer Kategorie zu viel, nie in keiner.
+- Ein Produkt, das im Alt-Admin in mehrere Kategorien verlinkt war, liegt danach nur noch
+  in der gewählten.
+
+Die Reihenfolge der Kategorien im neuen Shop steht weiterhin im Code
+(`CATEGORY_ORDER` in `app/server/utils/catalog.ts`), nicht in `categories.sort_order`.
+
 ## NICHT geschriebene Tabellen
 
 Phase 1 schreibt **nicht** in:
 - `sessions` (eigene Cookie-Sessions, kein PHP-Session-State)
 - `customers_basket`, `customers_basket_attributes` (Cart liegt im localStorage)
-- `products_to_categories`, `products_description`, `products` (außer `products_ordered`)
+- `products_description`, `products` (außer `products_ordered`; `products_to_categories` nur
+  über den Admin, siehe 4e)
 - `orders_products_attributes`, `orders_products_download` (Produkte ohne Optionen/Downloads)
-- `categories`, `categories_description`, `tax_rates`, `countries`, `zones`,
-  `configuration` (Stammdaten, nur lesend)
+- `tax_rates`, `countries`, `zones`, `configuration` (Stammdaten, nur lesend;
+  `categories`/`categories_description` nur über den Admin, siehe 4e)
 
 ## Sensible Felder (Maskierung im Audit-Log)
 

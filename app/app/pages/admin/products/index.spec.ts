@@ -5,7 +5,10 @@ import ProductList from './index.vue'
 
 import { waitFor } from '~~/test/helpers/wait'
 
-/** Read-only product list: search, an "active only" switch and paging. */
+/**
+ * Product list: search, an "active only" switch, a category filter and paging.
+ * Each row names its categories and links to the product page.
+ */
 interface Row {
   id: number
   model: string
@@ -14,12 +17,37 @@ interface Row {
   active: boolean
   ordered: number
   quantity: number
+  categoryIds: number[]
 }
 
 const ROWS: Row[] = [
-  { id: 12, model: 'ART-1', name: 'Honig', price: 11.9, active: true, ordered: 1234, quantity: 5 },
-  { id: 13, model: '', name: 'Karte', price: null, active: false, ordered: 0, quantity: 0 },
+  {
+    id: 12,
+    model: 'ART-1',
+    name: 'Honig',
+    price: 11.9,
+    active: true,
+    ordered: 1234,
+    quantity: 5,
+    categoryIds: [41, 99],
+  },
+  {
+    id: 13,
+    model: '',
+    name: 'Karte',
+    price: null,
+    active: false,
+    ordered: 0,
+    quantity: 0,
+    categoryIds: [],
+  },
 ]
+
+const CATEGORIES = [
+  { id: 24, parentId: 0, name: 'Papeterie', path: ['Papeterie'], depth: 0 },
+  { id: 41, parentId: 24, name: 'Postkarten', path: ['Papeterie', 'Postkarten'], depth: 1 },
+]
+registerEndpoint('/admin/api/categories', () => ({ categories: CATEGORIES }))
 
 let rows: Row[] = []
 let total = 0
@@ -82,7 +110,22 @@ describe('the table', () => {
       .findAll('td')
       .map((c) => c.text())
 
-    expect(cells).toStrictEqual(['12', 'ART-1', 'Honig', '11,90 €', '1.234', 'aktiv'])
+    // 99 is missing from the tree: shown by its id rather than dropped.
+    expect(cells).toStrictEqual([
+      '12',
+      'ART-1',
+      'Honig',
+      'Papeterie › Postkarten, #99',
+      '11,90 €',
+      '1.234',
+      'aktiv',
+    ])
+  })
+
+  it('links a product to its page', async () => {
+    const wrapper = await mount()
+
+    expect(wrapper.find('tbody a').attributes('href')).toBe('/admin/products/12')
   })
 
   it('marks what the legacy shop left blank', async () => {
@@ -93,7 +136,7 @@ describe('the table', () => {
       .map((c) => c.text())
 
     // A missing price is not a price of zero.
-    expect(cells).toStrictEqual(['13', '–', 'Karte', '–', '0', 'inaktiv'])
+    expect(cells).toStrictEqual(['13', '–', 'Karte', '–', '–', '0', 'inaktiv'])
   })
 
   it('says so when nothing matches', async () => {
@@ -176,10 +219,37 @@ describe('filtering', () => {
     expect(query().active).toBeUndefined()
   })
 
-  it('passes both filters on to the API', async () => {
-    await mount('/admin/products?q=Honig&active=1')
+  it('passes all filters on to the API', async () => {
+    await mount('/admin/products?q=Honig&active=1&category=41')
 
-    expect(seen.at(-1)).toMatchObject({ q: 'Honig', active: '1' })
+    expect(seen.at(-1)).toMatchObject({ q: 'Honig', active: '1', category: '41' })
+  })
+
+  it('offers every category by its path', async () => {
+    const wrapper = await mount()
+    const options = wrapper.findAll('select option').map((o) => o.text())
+
+    expect(options).toStrictEqual(['alle Kategorien', 'Papeterie', 'Papeterie › Postkarten'])
+  })
+
+  it('narrows to a category, keeping the other filters', async () => {
+    const wrapper = await mount('/admin/products?q=Karte&page=2')
+
+    await wrapper.get('select').setValue('41')
+    await urlBecomes({ category: '41' })
+
+    // A new filter starts over on page 1.
+    expect(query()).toStrictEqual({ q: 'Karte', category: '41' })
+  })
+
+  it('shows the active category filter and lifts it again', async () => {
+    const wrapper = await mount('/admin/products?category=41')
+    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('41')
+
+    await wrapper.get('select').setValue('')
+    await urlBecomes({ category: undefined })
+
+    expect(query().category).toBeUndefined()
   })
 })
 
