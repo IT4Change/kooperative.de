@@ -3,10 +3,14 @@
 -- Bisher gab der neue Shop die Reihenfolge der Kategorien im Code vor
 -- (CATEGORY_ORDER in app/server/utils/catalog.ts) und hob "Elixiere und Saefte"
 -- per Code aus der ausgeblendeten Kategorie "Lebensmittel" auf die oberste
--- Ebene. Ab jetzt sortieren beide Shops nach sort_order, dann Name, gepflegt im
+-- Ebene (nur noch fuer alte Dumps noetig, siehe unten). Ab jetzt sortieren beide Shops nach sort_order, dann Name, gepflegt im
 -- Admin. Diese Migration uebernimmt die bisherige Code-Reihenfolge einmalig, damit
--- der neue Shop beim Umstieg genauso aussieht wie vorher. Der alte Shop sortiert
--- danach ebenfalls so.
+-- der neue Shop beim Umstieg genauso aussieht wie vorher.
+--
+-- Altshop: Sein Hauptmenue ist fest verdrahtet (includes/header.php) und liest
+-- weder parent_id noch sort_order. sort_order wirkt dort nur in der Seitenbox
+-- "Kategorien" und in der Google-Sitemap; deren Reihenfolge aendert sich
+-- einmalig und entspricht danach der des neuen Shops (bewusst so entschieden).
 --
 -- Bewusst per categories_id (Stand der Produktiv-DB): die Slugs hingen an den
 -- Namen. Abstaende von 10 lassen Platz zum Einschieben. Kategorien, die die
@@ -15,8 +19,10 @@
 -- Datenaenderung an osCommerce-Tabellen, kein Schema. Laeuft einmal (Tracking in
 -- koop_schema_migrations), danach gehoeren die Werte dem Admin.
 
--- "Elixiere und Saefte" wirklich auf die oberste Ebene (vorher nur im Code).
-UPDATE `categories` SET `parent_id` = 0 WHERE `categories_id` = 59;
+-- "Elixiere und Saefte" auf die oberste Ebene. In der Produktiv-DB steht sie dort
+-- schon (umgehaengt am 2026-09-11, Dump vom 2026-12-25); die Zeile greift nur in
+-- aelteren Dumps (Dev, Tests), in denen sie noch unter Lebensmittel (52) liegt.
+UPDATE `categories` SET `parent_id` = 0 WHERE `categories_id` = 59 AND `parent_id` = 52;
 
 -- Oberste Ebene: Buecher, Medien, Papeterie, Sonett, Koerperpflege,
 -- Elixiere und Saefte, Holz, dahinter das im neuen Shop ausgeblendete Lebensmittel.

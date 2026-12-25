@@ -260,7 +260,12 @@ verworfen (`invalidateCatalog`), der neue Shop zeigt die Änderung sofort.
   Geschwister neu durch (10, 20, 30 …): **UPDATE `categories` SET `sort_order`,
   `last_modified` = NOW() WHERE `categories_id` = …** — nur für Zeilen, deren Wert sich
   ändert. Das Durchnummerieren löst die vielen Gleichstände der Altdaten (`0`) auf.
-- Beide Shops sortieren nach `sort_order`, dann Name: die Reihenfolge wirkt auch im Altshop.
+- Beide Shops sortieren nach `sort_order`, dann Name. Im Altshop betrifft das nur die
+  Seitenbox „Kategorien“ und die Sitemap; sein Hauptmenü ist in `includes/header.php` fest
+  verdrahtet und ändert sich nicht.
+- Umhängen (siehe oben) lässt die Links des Altshops intakt: `index.php?cPath=a_b` wertet
+  nur die letzte ID aus. Sichtbar ändern sich dort die „Alle …“-Übersichten (filtern auf die
+  direkte Oberkategorie) und die Seitenbox.
 
 **Produkt in eine Kategorie verschieben** — `POST /admin/api/products/:id/category` (`{ categoryId }`):
 
@@ -323,8 +328,10 @@ Migrationen:
 - `006_pending_direct_order.sql` — `confirmed_via` um `'direct'` erweitert (Direktkauf).
 - `009_category_sort_order.sql` — **Datenänderung, kein Schema:** übernimmt die bisherige
   Kategorie-Reihenfolge aus dem Code als `categories.sort_order` und hängt „Elixiere und
-  Säfte“ (59) auf die oberste Ebene. Wirkt auch im Altshop (dessen Reihenfolge ändert sich
-  einmalig). Läuft nicht über `dbWrite`, steht also nicht im Audit-Log.
+  Säfte“ (59) auf die oberste Ebene, nur falls sie noch unter Lebensmittel liegt (live steht
+  sie seit 2026-09-11 schon oben; greift nur in alten Dumps). Im Altshop wirkt `sort_order`
+  nur in der Seitenbox „Kategorien“ und der Sitemap, das Hauptmenü ist fest verdrahtet.
+  Läuft nicht über `dbWrite`, steht also nicht im Audit-Log.
 
 **„Bestätigung ausstehend" ist via „Materialize-on-confirm" umgesetzt:** Der Status
 existiert nur in `koop_pending_order`, NICHT als Zeile in der geteilten `orders_status`.
