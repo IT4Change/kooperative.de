@@ -31,6 +31,16 @@ function isHidden(slug: string): boolean {
 const PROMOTED_CATEGORY_SLUGS = ['lebensmittel/elixiere-und-saefte']
 
 /**
+ * Whether the storefront lists a category, judged by its slug in the DB tree
+ * (before promotion). A promoted subtree is shown although its DB parent is
+ * hidden. For the admin, which shows the DB tree and flags what the shop drops.
+ */
+export function isCategoryShownInStorefront(dbSlug: string): boolean {
+  const under = (root: string) => dbSlug === root || dbSlug.startsWith(`${root}/`)
+  return PROMOTED_CATEGORY_SLUGS.some(under) || !isHidden(dbSlug)
+}
+
+/**
  * The order the storefront lists categories in, as given by the shop owner.
  * Keyed by parent slug ('' = top level), each list holding child slug segments.
  * Categories missing here keep their DB order (sort_order, then name) behind the
@@ -43,14 +53,17 @@ const CATEGORY_ORDER: Record<string, string[]> = {
   '': ['buecher', 'medien', 'papeterie', 'sonett', 'koerperpflege', 'elixiere-und-saefte', 'holz'],
   buecher: ['verlag-der-kooperative', 'andere-buecher', 'kataloge', 'karten', 'noten'],
   medien: ['film', 'musik', 'sprache', 'text'],
-  papeterie: ['postkarten', 'buecher', 'notizblocks', 'poster'],
+  papeterie: ['postkarten', 'planetenkarten', 'buecher', 'notizblocks', 'poster'],
   sonett: ['waesche', 'putzmittel', 'geschirr', 'zubehoer', 'koerperpflege'],
   koerperpflege: ['bad-dusche', 'haut-haare', 'hand-fusz', 'gesicht', 'mund-zaehne', 'anwendungen'],
   holz: ['spiele', 'saerge'],
 }
 
-/** Position among its siblings; unlisted categories rank behind all listed ones. */
-function categoryRank(category: Category): number {
+/**
+ * Position among its siblings; unlisted categories rank behind all listed ones.
+ * Exported for the admin, which lists the tree in storefront order.
+ */
+export function categoryRank(category: Pick<Category, 'slug' | 'parentSlug'>): number {
   const segment = category.slug.slice(category.slug.lastIndexOf('/') + 1)
   const index = CATEGORY_ORDER[category.parentSlug ?? '']?.indexOf(segment) ?? -1
   return index === -1 ? Number.MAX_SAFE_INTEGER : index
