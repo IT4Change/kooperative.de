@@ -1,4 +1,4 @@
-import { categoryRank, invalidateCatalog, isCategoryShownInStorefront } from './catalog'
+import { invalidateCatalog, isCategoryShownInStorefront } from './catalog'
 import { buildCategoryPaths } from './converter'
 import { dbDelete, dbInsert, dbUpdate } from './dbWrite'
 
@@ -8,16 +8,18 @@ import type { Pool, RowDataPacket } from 'mysql2/promise'
 
 /**
  * Category management for the admin: the category tree as it is stored in the
- * shared osCommerce DB, renaming and moving a category, and moving a product to
- * another category.
+ * shared osCommerce DB, renaming, moving and reordering a category, and moving a
+ * product to another category.
  *
- * The admin edits the DB tree itself, not the storefront's view of it: the
- * promotions, hidden subtrees and the sibling order the storefront applies stay
- * in code (catalog.ts). The tree is only *listed* in storefront order, so the
- * admin reads the way the shop does.
+ * Siblings are ordered by categories.sort_order, then name — in the admin, the
+ * storefront and the legacy shop alike. Only the hidden subtrees stay in code
+ * (catalog.ts).
  *
  * Every write also reaches the legacy shop, which reads the same tables.
  */
+
+/** Gap between renumbered siblings, leaving room to slot one in by hand. */
+const SORT_STEP = 10
 
 /** German, the only language the shop maintains. */
 const LANGUAGE_ID = 2
@@ -84,9 +86,9 @@ function isSelfOrDescendant(parents: Map<number, number>, id: number, candidate:
 }
 
 /**
- * The whole category tree, depth-first, siblings in storefront order (unlisted
- * ones behind, in DB order). The data holds no cycles: the storefront's path
- * building would not survive one either, and updateCategory refuses to make one.
+ * The whole category tree, depth-first, siblings in the SQL order (sort_order,
+ * then name). The data holds no cycles: the storefront's path building would
+ * not survive one either, and updateCategory refuses to make one.
  */
 export async function loadAdminCategories(db: Pool): Promise<AdminCategory[]> {
   const rows = await loadRows(db)
@@ -103,10 +105,6 @@ export async function loadAdminCategories(db: Pool): Promise<AdminCategory[]> {
     if (!children.has(parent)) children.set(parent, [])
     children.get(parent)!.push(row)
   }
-  // Stable sort: the SQL order (sort_order, name) decides among unlisted ones.
-  const rank = (row: CategoryRow) => categoryRank(paths.get(row.categories_id)!)
-  for (const list of children.values()) list.sort((a, b) => rank(a) - rank(b))
-
   const out: AdminCategory[] = []
   const visit = (row: CategoryRow, depth: number, trail: string[]) => {
     const name = row.has_name ? row.categories_name : `#${row.categories_id}`
@@ -149,11 +147,22 @@ function validName(raw: string): string {
   return name
 }
 
+/** Highest sort_order below a parent, ignoring one category; 0 if there is none. */
+function lastSortOrder(rows: DbCategory[], parentId: number, except: number): number {
+  return Math.max(
+    0,
+    ...rows
+      .filter((r) => r.parent_id === parentId && r.categories_id !== except)
+      .map((r) => r.sort_order ?? 0),
+  )
+}
+
 /**
- * Renames and/or moves a category. Refuses a move below itself (the storefront
- * builds its paths recursively and would never return from a cycle) and any
- * change that gives the category the same path slug as another one (two
- * categories would share a URL).
+ * Renames and/or moves a category. A moved category goes to the end of its new
+ * siblings. Refuses a move below itself (the storefront builds its paths
+ * recursively and would never return from a cycle) and any change that gives
+ * the category the same path slug as another one (two categories would share a
+ * URL).
  */
 export async function updateCategory(
   db: Pool,
@@ -209,14 +218,59 @@ export async function updateCategory(
       )
     }
   }
+  const placement = moved
+    ? { parent_id: parentId, sort_order: lastSortOrder(rows, parentId, id) + SORT_STEP }
+    : {}
   // last_modified as the legacy admin sets it on every category edit.
   await dbUpdate(
     db,
     'categories',
     { categories_id: id },
-    { ...(moved ? { parent_id: parentId } : {}), last_modified: new Date() },
+    { ...placement, last_modified: new Date() },
     ctx,
   )
+  invalidateCatalog()
+  return { changed: true }
+}
+
+export type OrderDirection = 'up' | 'down'
+
+/**
+ * Swaps a category with its neighbour among its siblings, then renumbers all
+ * siblings in steps of SORT_STEP. The renumbering dissolves the ties the
+ * legacy data is full of (many siblings at 0), which would otherwise make a
+ * swap of two equal values a no-op. Only rows whose value changes are written.
+ */
+export async function moveCategoryInOrder(
+  db: Pool,
+  id: number,
+  direction: OrderDirection,
+  ctx: WriteContext = {},
+): Promise<{ changed: boolean }> {
+  const rows = await loadRows(db)
+  const parents = parentMap(rows)
+  if (!parents.has(id)) {
+    throw createError({ statusCode: 404, statusMessage: 'Kategorie nicht gefunden' })
+  }
+  // loadRows returns the SQL order, so this is the order the shops show.
+  const siblings = rows.filter((r) => parents.get(r.categories_id) === parents.get(id))
+  const from = siblings.findIndex((r) => r.categories_id === id)
+  const to = direction === 'up' ? from - 1 : from + 1
+  if (to < 0 || to >= siblings.length) return { changed: false }
+  ;[siblings[from], siblings[to]] = [siblings[to], siblings[from]]
+
+  const now = new Date()
+  for (const [index, sibling] of siblings.entries()) {
+    const sortOrder = (index + 1) * SORT_STEP
+    if (sibling.sort_order === sortOrder) continue
+    await dbUpdate(
+      db,
+      'categories',
+      { categories_id: sibling.categories_id },
+      { sort_order: sortOrder, last_modified: now },
+      ctx,
+    )
+  }
   invalidateCatalog()
   return { changed: true }
 }

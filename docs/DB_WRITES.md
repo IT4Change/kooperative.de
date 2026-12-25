@@ -246,12 +246,26 @@ verworfen (`invalidateCatalog`), der neue Shop zeigt die Änderung sofort.
 - **UPDATE `categories_description` SET `categories_name` WHERE `categories_id` = :id AND
   `language_id` = 2** — bzw. **INSERT** dieser Zeile, falls die Kategorie keine deutsche
   Beschreibung hat. `categories_seo_url` bleibt unverändert.
-- **UPDATE `categories` SET `parent_id` (nur beim Verschieben), `last_modified` = NOW()
-  WHERE `categories_id` = :id** — `sort_order` bleibt unverändert.
+- **UPDATE `categories` SET `parent_id` + `sort_order` (nur beim Verschieben: ans Ende der
+  neuen Ebene, höchster Geschwisterwert + 10), `last_modified` = NOW()
+  WHERE `categories_id` = :id**.
 - Abgelehnt werden: Verschieben unter sich selbst oder eine eigene Unterkategorie (der
   Katalog baut die Pfade rekursiv auf und käme aus einem Zyklus nicht heraus), ein Name,
   der denselben Pfad-Slug wie eine andere Kategorie ergäbe, und Namen über 32 Zeichen oder
   außerhalb von latin1.
+
+**Reihenfolge ändern** — `POST /admin/api/categories/:id/move` (`{ direction: 'up' | 'down' }`):
+
+- Tauscht die Kategorie mit ihrem Nachbarn unter den Geschwistern und nummeriert alle
+  Geschwister neu durch (10, 20, 30 …): **UPDATE `categories` SET `sort_order`,
+  `last_modified` = NOW() WHERE `categories_id` = …** — nur für Zeilen, deren Wert sich
+  ändert. Das Durchnummerieren löst die vielen Gleichstände der Altdaten (`0`) auf.
+- Beide Shops sortieren nach `sort_order`, dann Name. Im Altshop betrifft das nur die
+  Seitenbox „Kategorien“ und die Sitemap; sein Hauptmenü ist in `includes/header.php` fest
+  verdrahtet und ändert sich nicht.
+- Umhängen (siehe oben) lässt die Links des Altshops intakt: `index.php?cPath=a_b` wertet
+  nur die letzte ID aus. Sichtbar ändern sich dort die „Alle …“-Übersichten (filtern auf die
+  direkte Oberkategorie) und die Seitenbox.
 
 **Produkt in eine Kategorie verschieben** — `POST /admin/api/products/:id/category` (`{ categoryId }`):
 
@@ -262,8 +276,9 @@ verworfen (`invalidateCatalog`), der neue Shop zeigt die Änderung sofort.
 - Ein Produkt, das im Alt-Admin in mehrere Kategorien verlinkt war, liegt danach nur noch
   in der gewählten.
 
-Die Reihenfolge der Kategorien im neuen Shop steht weiterhin im Code
-(`CATEGORY_ORDER` in `app/server/utils/catalog.ts`), nicht in `categories.sort_order`.
+Die Reihenfolge der Kategorien steht in `categories.sort_order` (neuer Shop wie Altshop).
+Die frühere Reihenfolge im Code und die Sonderregel, die „Elixiere und Säfte“ per Code auf
+die oberste Ebene hob, hat Migration 009 einmalig in die Datenbank übernommen.
 
 ## NICHT geschriebene Tabellen
 
@@ -311,6 +326,12 @@ Migrationen:
 - `004_pending_confirm_note.sql` — Notiz zur manuellen Bestätigung.
 - `005_koop_legal_text.sql` — versionierte Rechtstexte (Versionen, Live-Zeiger, Aktivierungsprotokoll).
 - `006_pending_direct_order.sql` — `confirmed_via` um `'direct'` erweitert (Direktkauf).
+- `009_category_sort_order.sql` — **Datenänderung, kein Schema:** übernimmt die bisherige
+  Kategorie-Reihenfolge aus dem Code als `categories.sort_order` und hängt „Elixiere und
+  Säfte“ (59) auf die oberste Ebene, nur falls sie noch unter Lebensmittel liegt (live steht
+  sie seit 2026-09-11 schon oben; greift nur in alten Dumps). Im Altshop wirkt `sort_order`
+  nur in der Seitenbox „Kategorien“ und der Sitemap, das Hauptmenü ist fest verdrahtet.
+  Läuft nicht über `dbWrite`, steht also nicht im Audit-Log.
 
 **„Bestätigung ausstehend" ist via „Materialize-on-confirm" umgesetzt:** Der Status
 existiert nur in `koop_pending_order`, NICHT als Zeile in der geteilten `orders_status`.
