@@ -69,9 +69,44 @@ export function toAsciiEntities(html: string): string {
   return ascii
 }
 
-export function renderLegalMarkdown(markdown: string): string {
-  const html = md
-    .render(markdown)
+/**
+ * Block tokens the editor can anchor its scroll position to: everything that
+ * starts a visible block in the preview. Table rows rather than the table, so a
+ * long table still scrolls in step; paragraphs hidden inside tight lists render
+ * no tag and are skipped.
+ */
+const ANCHOR_TOKENS = new Set([
+  'heading_open',
+  'paragraph_open',
+  'list_item_open',
+  'tr_open',
+  'blockquote_open',
+  'hr',
+  'fence',
+  'code_block',
+])
+
+export interface RenderOptions {
+  /**
+   * Marks every block with `data-line` = its first source line (0-based), for
+   * the editor's scroll sync. Preview only: the stored HTML stays free of it.
+   */
+  sourceLines?: boolean
+}
+
+export function renderLegalMarkdown(markdown: string, options: RenderOptions = {}): string {
+  const env = {}
+  const tokens = md.parse(markdown, env)
+  if (options.sourceLines) {
+    for (const token of tokens) {
+      // Every block token markdown-it emits for these types carries a map.
+      if (ANCHOR_TOKENS.has(token.type) && !token.hidden) {
+        token.attrSet('data-line', String(token.map![0]))
+      }
+    }
+  }
+  const html = md.renderer
+    .render(tokens, md.options, env)
     .replace(PLACEHOLDER, (all) => `<mark class="legal-placeholder">${all}</mark>`)
   return toAsciiEntities(html)
 }

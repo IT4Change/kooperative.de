@@ -23,8 +23,37 @@ function base() {
     active: true,
     quantity: 4,
     ordered: 1234,
+    viewed: 56789,
+    weight: 0.35,
     dateAdded: '2023-09-01T10:00:00',
     lastModified: null as string | null,
+    dateAvailable: null as string | null,
+    images: [
+      { slot: 'Hauptbild', file: 'karte.jpg', url: 'https://shop.kooperative.de/images/karte.jpg' },
+      {
+        slot: 'Detailbild 2',
+        file: 'shop/rueckseite.png',
+        url: 'https://shop.kooperative.de/images/shop/rueckseite.png',
+      },
+    ],
+    texts: [
+      {
+        key: 'products_description',
+        label: 'Beschreibung',
+        html: '<b>Zweifache</b> Projektion',
+        plain: 'Zweifache Projektion',
+      },
+      { key: 'products_content', label: 'Inhalt', html: 'Karte', plain: 'Karte' },
+      { key: 'products_sizes', label: 'Größe / Einheit', html: '', plain: '' },
+    ],
+    seo: { title: 'Planetenkarte', description: '', keywords: 'planeten', url: 'pk-2023' },
+    externalUrl: '',
+    legacyUrl: 'https://shop.kooperative.de/product_info.php?products_id=1139',
+    storefront: {
+      path: '/shop/1139/planetenkarte' as string | null,
+      groupedUnder: null as string | null,
+      reason: null as string | null,
+    },
     categoryIds: [29],
   }
 }
@@ -138,8 +167,19 @@ describe('master data', () => {
       'Preis (brutto)': '10,70 €',
       Bestand: '4',
       Verkauft: '1.234',
+      Aufrufe: '56.789',
+      Gewicht: '0,35 kg',
+      'Verfügbar ab': '–',
       Geändert: '–',
     })
+  })
+
+  it('has no weight when the legacy record has none', async () => {
+    detail = { ...base(), weight: 0 }
+
+    const wrapper = await mount()
+
+    expect(facts(wrapper).Gewicht).toBe('–')
   })
 
   it('marks what the legacy record left blank', async () => {
@@ -263,5 +303,137 @@ describe('category', () => {
 
     expect(wrapper.text()).toContain('Keiner Kategorie zugeordnet')
     expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('shop links', () => {
+  const links = (w: Wrapper) =>
+    w
+      .get('[data-testid="shop-links"]')
+      .findAll('a')
+      .map((a) => [a.text(), a.attributes('href')])
+
+  it('links the product in both shops', async () => {
+    const wrapper = await mount()
+
+    expect(links(wrapper)).toStrictEqual([
+      ['Im neuen Shop ansehen ↗', '/shop/1139/planetenkarte'],
+      ['Im alten Shop ansehen ↗', 'https://shop.kooperative.de/product_info.php?products_id=1139'],
+    ])
+  })
+
+  it('names the base product a size variant is listed under', async () => {
+    detail = {
+      ...base(),
+      storefront: { path: '/shop/1138/planetenkarte', groupedUnder: 'Planetenkarte', reason: null },
+    }
+
+    const wrapper = await mount()
+
+    expect(wrapper.get('[data-testid="shop-links"]').text()).toContain(
+      'als Größe von „Planetenkarte“',
+    )
+  })
+
+  it.each([
+    ['hidden', true, 'Erscheint nicht im neuen Shop (Kategorie dort ausgeblendet).', 1],
+    ['uncategorised', true, 'Ohne Kategorie – in keinem Shop sichtbar.', 1],
+    ['inactive', false, 'Inaktiv – in keinem Shop sichtbar.', 0],
+  ])('says why it is not in the new shop: %s', async (reason, active, text, legacyLinks) => {
+    detail = { ...base(), active, storefront: { path: null, groupedUnder: null, reason } }
+
+    const wrapper = await mount()
+
+    expect(wrapper.get('[data-testid="shop-links"]').text()).toContain(text)
+    expect(links(wrapper)).toHaveLength(legacyLinks)
+  })
+})
+
+describe('images', () => {
+  it('shows every image with its slot and file name, linked to full size', async () => {
+    const wrapper = await mount()
+    const images = wrapper.findAll('[data-testid="product-image"]')
+
+    expect(
+      images.map((li) => [
+        li.get('img').attributes('src'),
+        li.get('img').attributes('alt'),
+        li.get('a').attributes('href'),
+        li.findAll('figcaption span').map((x) => x.text()),
+      ]),
+    ).toStrictEqual([
+      [
+        'https://shop.kooperative.de/images/karte.jpg',
+        'Hauptbild: karte.jpg',
+        'https://shop.kooperative.de/images/karte.jpg',
+        ['Hauptbild', 'karte.jpg'],
+      ],
+      [
+        'https://shop.kooperative.de/images/shop/rueckseite.png',
+        'Detailbild 2: shop/rueckseite.png',
+        'https://shop.kooperative.de/images/shop/rueckseite.png',
+        ['Detailbild 2', 'shop/rueckseite.png'],
+      ],
+    ])
+  })
+
+  it('says so when there are none', async () => {
+    detail = { ...base(), images: [] }
+
+    const wrapper = await mount()
+
+    expect(wrapper.text()).toContain('Keine Bilder hinterlegt.')
+    expect(wrapper.find('[data-testid="product-image"]').exists()).toBe(false)
+  })
+})
+
+describe('texts', () => {
+  const field = (w: Wrapper, key: string) => w.get(`[data-testid="text-${key}"]`)
+
+  it('shows the storefront text and the stored HTML only where they differ', async () => {
+    const wrapper = await mount()
+
+    const description = field(wrapper, 'products_description')
+    expect(description.get('h3').text()).toBe('Beschreibung')
+    expect(description.get('p').text()).toBe('Zweifache Projektion')
+    // Shown as text, never rendered.
+    expect(description.get('details pre').text()).toBe('<b>Zweifache</b> Projektion')
+    expect(description.find('b').exists()).toBe(false)
+
+    expect(field(wrapper, 'products_content').find('details').exists()).toBe(false)
+
+    const sizes = field(wrapper, 'products_sizes')
+    expect(sizes.get('p').text()).toBe('–')
+    expect(sizes.find('details').exists()).toBe(false)
+  })
+
+  it('lists search engine fields and marks the empty ones', async () => {
+    const wrapper = await mount()
+
+    expect(facts(wrapper)).toMatchObject({
+      Seitentitel: 'Planetenkarte',
+      'Meta-Beschreibung': '–',
+      Keywords: 'planeten',
+      'SEO-URL (alter Shop)': 'pk-2023',
+      'Hersteller-URL': '–',
+    })
+  })
+
+  it('shows filled search engine fields as they are', async () => {
+    detail = {
+      ...base(),
+      seo: { title: '', description: 'Die Karte', keywords: '', url: '' },
+      externalUrl: '031306024001',
+    }
+
+    const wrapper = await mount()
+
+    expect(facts(wrapper)).toMatchObject({
+      Seitentitel: '–',
+      'Meta-Beschreibung': 'Die Karte',
+      Keywords: '–',
+      'SEO-URL (alter Shop)': '–',
+      'Hersteller-URL': '031306024001',
+    })
   })
 })
