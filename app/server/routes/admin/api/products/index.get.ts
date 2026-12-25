@@ -2,7 +2,9 @@ import type { RowDataPacket } from 'mysql2/promise'
 
 /**
  * Read-only product list for the admin. Name from products_description (German,
- * language_id = 2). Search over name / model / id; paginated.
+ * language_id = 2). Search over name / model / id, optionally limited to the
+ * products linked directly into one category; paginated. Each row carries the
+ * ids of its categories, which the page resolves against the category tree.
  */
 export default defineEventHandler(async (event) => {
   const q = getQuery(event)
@@ -10,6 +12,7 @@ export default defineEventHandler(async (event) => {
 
   const search = typeof q.q === 'string' ? q.q.trim() : ''
   const onlyActive = q.active === '1'
+  const categoryId = Number(q.category)
   const page = Math.max(1, Number(q.page) || 1)
   const limit = Math.min(200, Math.max(1, Number(q.limit) || 50))
   const offset = (page - 1) * limit
@@ -17,6 +20,12 @@ export default defineEventHandler(async (event) => {
   const conds: string[] = []
   const params: unknown[] = []
   if (onlyActive) conds.push('p.products_status = 1')
+  if (Number.isInteger(categoryId) && categoryId > 0) {
+    conds.push(
+      'EXISTS (SELECT 1 FROM products_to_categories f WHERE f.products_id = p.products_id AND f.categories_id = ?)',
+    )
+    params.push(categoryId)
+  }
   if (search) {
     if (/^\d+$/.test(search)) {
       conds.push('(p.products_id = ? OR pd.products_name LIKE ? OR p.products_model LIKE ?)')
@@ -48,6 +57,21 @@ export default defineEventHandler(async (event) => {
     params,
   )
 
+  const categoryIds = new Map<number, number[]>()
+  if (rows.length > 0) {
+    const ids = rows.map((r) => Number(r.products_id))
+    const [links] = await db.execute<RowDataPacket[]>(
+      `SELECT products_id, categories_id FROM products_to_categories
+       WHERE products_id IN (${ids.map(() => '?').join(', ')})
+       ORDER BY categories_id`,
+      ids,
+    )
+    for (const l of links) {
+      const pid = Number(l.products_id)
+      categoryIds.set(pid, [...(categoryIds.get(pid) ?? []), Number(l.categories_id)])
+    }
+  }
+
   return {
     total,
     page,
@@ -60,6 +84,7 @@ export default defineEventHandler(async (event) => {
       active: Number(r.products_status) === 1,
       ordered: Number(r.products_ordered || 0),
       quantity: Number(r.products_quantity || 0),
+      categoryIds: categoryIds.get(Number(r.products_id)) ?? [],
     })),
   }
 })

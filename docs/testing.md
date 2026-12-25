@@ -260,11 +260,11 @@ bleiben — sie prüfen den Katalog-Filter (`HIDDEN_CATEGORY_SLUGS` in
 `server/utils/catalog.ts`). Der sichtbare Kategoriebaum heißt deshalb
 „Naturkost", nicht „Lebensmittel".
 
-Die Kategorienamen kommen bewusst **nicht** in der Reihenfolgeliste
-(`CATEGORY_ORDER` in `server/utils/catalog.ts`) vor, deshalb „Schreibwaren"
-statt „Papeterie". Sonst würde jede Änderung an der vom Shop vorgegebenen Reihenfolge die
-Default-Kategorie der Filter-Specs verschieben. Die Reihenfolge selbst prüft
-`catalog.spec.ts`.
+Die Reihenfolge der Kategorien kommt aus `categories.sort_order` des Seeds
+(Naturkost, Schreibwaren, Zubehör, Lebensmittel); die erste davon ist die
+Default-Kategorie der Filter-Specs. `admin-categories.spec.ts` ändert Namen,
+Ebene und Reihenfolge über den Admin und stellt am Ende alles über dieselben
+Endpunkte wieder her, damit der Katalog-Cache mit zurückgesetzt wird.
 
 Dazu 30 Füll-Produkte („Zubehör 01…30"), damit das Grid überhaupt paginiert —
 die Seitengröße ist 24. Sie sind bewusst so benannt, dass sie **hinter** den

@@ -80,7 +80,8 @@
       match: ['/admin/orders', '/admin/pending'],
       badge: true,
     },
-    { label: 'Produkte', to: '/admin/products', match: ['/admin/products'], readonly: true },
+    { label: 'Produkte', to: '/admin/products', match: ['/admin/products'] },
+    { label: 'Kategorien', to: '/admin/categories', match: ['/admin/categories'] },
     { label: 'Kunden', to: '/admin/customers', match: ['/admin/customers'], readonly: true },
     { label: 'Rechtstexte', to: '/admin/legal', match: ['/admin/legal'] },
   ]

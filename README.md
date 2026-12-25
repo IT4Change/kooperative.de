@@ -12,7 +12,7 @@ Seite und des osCommerce-Shops `shop.kooperative.de`.
 Browser ──► nginx ──► Nuxt 4 (SSR, ein Node-Prozess via pm2)
                         ├─ Website, Shop, Rechtstexte
                         ├─ /api      Login, Warenkorb, Bestellung
-                        └─ /admin    Bestellungen, Kunden, Produkte, Rechtstexte
+                        └─ /admin    Bestellungen, Kunden, Produkte, Kategorien, Rechtstexte
                               │
                               ▼
                    MariaDB (gemeinsam mit dem Altshop)
