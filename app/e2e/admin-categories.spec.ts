@@ -15,12 +15,14 @@ import type { APIRequestContext } from '@playwright/test'
  * via the API rather than the DB, so the catalog cache is dropped again too.
  *
  * Seed (scripts/seed-e2e.mjs): Naturkost(1) › Öle(2), Schreibwaren(3) with
- * Karte (product 5), Zubehör(4).
+ * Karte (product 5), Zubehör(4), Lebensmittel(5) — top level in that order.
  */
 test.describe.configure({ mode: 'serial' })
 test.use({ httpCredentials: ADMIN })
 
 async function restore(request: APIRequestContext) {
+  // Naturkost back to the top — a no-op if it never left.
+  await request.post('/admin/api/categories/1/move', { data: { direction: 'up' } })
   await request.post('/admin/api/categories/2', { data: { name: 'Öle', parentId: 1 } })
   await request.post('/admin/api/products/5/category', { data: { categoryId: 3 } })
 }
@@ -92,4 +94,27 @@ test('moves a product into another category', async ({ page }) => {
 
   const shop = await storefront(page.request)
   expect(shop.products.find((p) => p.id === '5')?.category).toBe('zubehoer')
+})
+
+test('moves a category up, in the admin and in the shop', async ({ page }) => {
+  await page.goto('/admin/categories')
+  await page.getByRole('button', { name: 'Schreibwaren nach oben' }).click()
+
+  // The tree reloads in the new order. (Disabled alone proves nothing: the
+  // arrows are disabled while the request runs, too.)
+  await expect(page.locator('tbody tr').first()).toContainText('Schreibwaren')
+  await expect(page.getByRole('button', { name: 'Naturkost nach oben' })).toBeEnabled()
+  const rows = await query(
+    'SELECT categories_id, sort_order FROM categories WHERE parent_id = 0 ORDER BY sort_order',
+  )
+  expect(rows.map((r) => [r.categories_id, r.sort_order])).toStrictEqual([
+    [3, 10],
+    [1, 20],
+    [4, 30],
+    [5, 40],
+  ])
+
+  const shop = await storefront(page.request)
+  const top = shop.categories.filter((c) => !c.slug.includes('/')).map((c) => c.slug)
+  expect(top).toStrictEqual(['schreibwaren', 'naturkost', 'zubehoer'])
 })

@@ -5,6 +5,7 @@ import '../../../test/setup-server'
 import { callHandler } from '../../../test/helpers/event'
 import { createMockDb } from '../../../test/helpers/mock-db'
 
+import categoryMove from './api/categories/[id]/move.post'
 import categoryUpdate from './api/categories/[id].post'
 import categoryList from './api/categories/index.get'
 import productCategory from './api/products/[id]/category.post'
@@ -14,11 +15,13 @@ const loadAdminCategories = vi.hoisted(() => vi.fn())
 const updateCategory = vi.hoisted(() => vi.fn())
 const setProductCategory = vi.hoisted(() => vi.fn())
 const loadProductCategoryIds = vi.hoisted(() => vi.fn())
+const moveCategoryInOrder = vi.hoisted(() => vi.fn())
 vi.mock(import('../../utils/categoryAdmin'), () => ({
   loadAdminCategories,
   updateCategory,
   setProductCategory,
   loadProductCategoryIds,
+  moveCategoryInOrder,
 }))
 
 /**
@@ -37,6 +40,7 @@ beforeEach(() => {
   updateCategory.mockResolvedValue({ changed: true })
   setProductCategory.mockResolvedValue({ changed: true })
   loadProductCategoryIds.mockResolvedValue([29])
+  moveCategoryInOrder.mockResolvedValue({ changed: true })
 })
 
 describe('GET /admin/api/categories', () => {
@@ -96,6 +100,41 @@ describe('POST /admin/api/categories/[id]', () => {
 
     await expect(post(id, body)).rejects.toMatchObject({ statusCode: 400, statusMessage })
     expect(updateCategory).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /admin/api/categories/[id]/move', () => {
+  const post = async (id: string, body: unknown) =>
+    callHandler(categoryMove, { method: 'POST', params: { id }, body, remoteAddress: '10.0.0.1' })
+
+  it.each(['up', 'down'])('moves the category %s', async (direction) => {
+    const db = useMockDb()
+
+    const res = await post('41', { direction })
+
+    expect(res).toStrictEqual({ ok: true, id: 41, direction, changed: true })
+    expect(moveCategoryInOrder).toHaveBeenCalledWith(db.pool, 41, direction, {
+      remoteIp: '10.0.0.1',
+    })
+  })
+
+  it.each([
+    ['an invalid id', '0', { direction: 'up' }, 'Ungültige Kategorie-ID'],
+    ['an unknown direction', '41', { direction: 'left' }, 'Ungültige Richtung'],
+    ['a missing direction', '41', {}, 'Ungültige Richtung'],
+  ])('refuses %s', async (_, id, body, statusMessage) => {
+    useMockDb()
+
+    await expect(post(id, body)).rejects.toMatchObject({ statusCode: 400, statusMessage })
+    expect(moveCategoryInOrder).not.toHaveBeenCalled()
+  })
+
+  it('refuses a request without a body', async () => {
+    useMockDb()
+
+    await expect(
+      callHandler(categoryMove, { method: 'POST', params: { id: '41' } }),
+    ).rejects.toMatchObject({ statusCode: 400 })
   })
 })
 

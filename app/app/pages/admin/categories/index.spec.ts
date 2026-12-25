@@ -7,9 +7,10 @@ import CategoryList from './index.vue'
 import { waitFor, waitForText } from '~~/test/helpers/wait'
 
 /**
- * The category tree: one row per category, indented by depth, with an inline
- * form to rename it or hang it under another category. The parent choice leaves
- * out the category itself and everything below it — the server refuses those.
+ * The category tree: one row per category, indented by depth, with arrows to
+ * move it among its siblings and an inline form to rename it or hang it under
+ * another category. The parent choice leaves out the category itself and
+ * everything below it — the server refuses those.
  */
 function cat(id: number, parentId: number, path: string[], over: Record<string, unknown> = {}) {
   return {
@@ -35,12 +36,14 @@ const tree = () => [
 
 let categories: ReturnType<typeof tree> = []
 let loadFails = false
+let loads = 0
 let loadMessage: string | undefined = 'kaputt'
 let saveFails: string | null = null
 let saveResult = { changed: true }
 const saves: { id: number; body: unknown }[] = []
 
 registerEndpoint('/admin/api/categories', () => {
+  loads++
   if (loadFails) throw createError({ statusCode: 500, statusMessage: loadMessage })
   return { categories }
 })
@@ -56,6 +59,20 @@ function saveEndpoint(id: number) {
 }
 ;[21, 29, 24].forEach(saveEndpoint)
 
+let moveFails: string | null = null
+const moves: { id: number; body: unknown }[] = []
+function moveEndpoint(id: number) {
+  registerEndpoint(`/admin/api/categories/${id}/move`, {
+    method: 'POST',
+    handler: async (event) => {
+      moves.push({ id, body: await readBody(event) })
+      if (moveFails) throw createError({ statusCode: 500, statusMessage: moveFails })
+      return { changed: true }
+    },
+  })
+}
+;[24, 52].forEach(moveEndpoint)
+
 let unmount: (() => void) | null = null
 
 beforeEach(() => {
@@ -65,6 +82,8 @@ beforeEach(() => {
   saveFails = null
   saveResult = { changed: true }
   saves.length = 0
+  moveFails = null
+  moves.length = 0
   clearNuxtData()
 })
 
@@ -83,8 +102,14 @@ async function mount() {
 
 type Wrapper = Awaited<ReturnType<typeof mount>>
 
+/** The second cell holds the name; the first one the arrows. */
+const nameCell = (r: ReturnType<Wrapper['find']>) => r.findAll('td')[1]
+
 const rowOf = (w: Wrapper, name: string) =>
-  w.findAll('tbody tr').find((r) => r.find('td').text().startsWith(name))!
+  w.findAll('tbody tr').find((r) => r.findAll('td')[1]?.text().startsWith(name))!
+
+const arrow = (w: Wrapper, name: string, direction: 'oben' | 'unten') =>
+  w.get(`button[aria-label="${name} nach ${direction}"]`)
 
 async function edit(w: Wrapper, name: string) {
   await w.get(`button[aria-label="${name} bearbeiten"]`).trigger('click')
@@ -94,10 +119,8 @@ describe('the tree', () => {
   it('lists every category, indented by depth', async () => {
     const wrapper = await mount()
 
-    expect(rowOf(wrapper, 'Karten').find('td').attributes('style')).toContain(
-      'padding-left: 2.5rem',
-    )
-    expect(rowOf(wrapper, 'Bücher').find('td').attributes('style')).toContain('padding-left: 1rem')
+    expect(nameCell(rowOf(wrapper, 'Karten')).attributes('style')).toContain('padding-left: 2.5rem')
+    expect(nameCell(rowOf(wrapper, 'Bücher')).attributes('style')).toContain('padding-left: 1rem')
   })
 
   it('links the product count to the filtered product list', async () => {
@@ -139,6 +162,50 @@ describe('the tree', () => {
     const wrapper = await mount()
 
     expect(wrapper.text()).toMatch(/Fehler beim Laden: .+/)
+  })
+})
+
+describe('order', () => {
+  it('offers only the moves that exist among the siblings', async () => {
+    const wrapper = await mount()
+    const disabled = (name: string, direction: 'oben' | 'unten') =>
+      arrow(wrapper, name, direction).attributes('disabled') !== undefined
+
+    expect(disabled('Bücher', 'oben')).toBe(true)
+    expect(disabled('Bücher', 'unten')).toBe(false)
+    expect(disabled('Lebensmittel', 'unten')).toBe(true)
+    // Below Bücher, Karten has no siblings at all.
+    expect(disabled('Karten', 'oben')).toBe(true)
+    expect(disabled('Karten', 'unten')).toBe(true)
+  })
+
+  it('moves a category and reloads the tree', async () => {
+    const wrapper = await mount()
+    const before = loads
+
+    await arrow(wrapper, 'Papeterie', 'oben').trigger('click')
+    await waitFor(() => loads > before, 'tree reloaded')
+
+    expect(moves).toStrictEqual([{ id: 24, body: { direction: 'up' } }])
+  })
+
+  it('moves down as well', async () => {
+    const wrapper = await mount()
+
+    await arrow(wrapper, 'Papeterie', 'unten').trigger('click')
+    await waitFor(() => moves.length === 1, 'move sent')
+
+    expect(moves[0].body).toStrictEqual({ direction: 'down' })
+  })
+
+  it('reports a failed move', async () => {
+    moveFails = 'Datenbank weg'
+    const wrapper = await mount()
+
+    await arrow(wrapper, 'Lebensmittel', 'oben').trigger('click')
+    await waitForText(wrapper, 'Fehler: Datenbank weg')
+
+    expect(wrapper.get('[role="status"]').classes()).toContain('text-red-600')
   })
 })
 

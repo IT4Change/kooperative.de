@@ -1,9 +1,8 @@
 <template>
   <div class="space-y-4">
     <p class="text-sm text-gray-600">
-      Änderungen wirken sofort in beiden Shops – alter und neuer Shop teilen sich die Kategorien.
-      Die Reihenfolge im neuen Shop ist im Programm hinterlegt; Kategorien, die dort (noch) nicht
-      aufgeführt sind, stehen am Ende ihrer Ebene.
+      Änderungen wirken sofort in beiden Shops – alter und neuer Shop teilen sich die Kategorien,
+      auch ihre Reihenfolge. Eine verschobene Kategorie steht zunächst am Ende ihrer neuen Ebene.
     </p>
 
     <div v-if="error" class="bg-red-50 text-red-700 border border-red-200 rounded p-4 text-sm">
@@ -23,6 +22,7 @@
       <table class="w-full text-sm">
         <thead>
           <tr class="bg-gray-50 text-left text-gray-500 border-b border-gray-200">
+            <th class="px-2 py-2.5 font-medium w-16"><span class="sr-only">Reihenfolge</span></th>
             <th class="px-4 py-2.5 font-medium">Kategorie</th>
             <th class="px-4 py-2.5 font-medium text-right">Produkte</th>
             <th class="px-4 py-2.5 font-medium">Nr.</th>
@@ -31,13 +31,31 @@
         </thead>
         <tbody class="divide-y divide-gray-100">
           <tr v-if="pending">
-            <td colspan="4" class="px-4 py-8 text-center text-gray-400">Lädt…</td>
+            <td colspan="5" class="px-4 py-8 text-center text-gray-400">Lädt…</td>
           </tr>
           <tr v-else-if="categories.length === 0">
-            <td colspan="4" class="px-4 py-8 text-center text-gray-400">Keine Kategorien.</td>
+            <td colspan="5" class="px-4 py-8 text-center text-gray-400">Keine Kategorien.</td>
           </tr>
           <template v-for="c in categories" :key="c.id">
             <tr :class="editing === c.id ? 'bg-[#00af8c]/5' : 'hover:bg-gray-50'">
+              <td class="px-2 py-1 whitespace-nowrap">
+                <button
+                  class="px-1.5 py-0.5 rounded text-gray-500 hover:bg-gray-200 disabled:opacity-25 disabled:hover:bg-transparent"
+                  :aria-label="`${c.name} nach oben`"
+                  :disabled="busy || isFirst(c)"
+                  @click="reorder(c, 'up')"
+                >
+                  ↑
+                </button>
+                <button
+                  class="px-1.5 py-0.5 rounded text-gray-500 hover:bg-gray-200 disabled:opacity-25 disabled:hover:bg-transparent"
+                  :aria-label="`${c.name} nach unten`"
+                  :disabled="busy || isLast(c)"
+                  @click="reorder(c, 'down')"
+                >
+                  ↓
+                </button>
+              </td>
               <td class="px-4 py-2.5" :style="{ paddingLeft: `${1 + c.depth * 1.5}rem` }">
                 <span :class="c.depth === 0 ? 'font-semibold text-gray-800' : 'text-gray-700'">{{
                   c.name
@@ -70,7 +88,7 @@
               </td>
             </tr>
             <tr v-if="editing === c.id" class="bg-[#00af8c]/5">
-              <td colspan="4" class="px-4 pb-4">
+              <td colspan="5" class="px-4 pb-4">
                 <form class="flex flex-wrap items-end gap-3" @submit.prevent="save(c)">
                   <label class="flex flex-col gap-1 text-xs text-gray-600">
                     Name
@@ -137,6 +155,27 @@
   function parentOptions(id: number): AdminCategory[] {
     const excluded = subtreeIds(id)
     return categories.value.filter((c) => !excluded.has(c.id))
+  }
+
+  /** Siblings in the order both shops show them — the order of the API's list. */
+  function siblings(c: AdminCategory): AdminCategory[] {
+    return categories.value.filter((s) => s.parentId === c.parentId)
+  }
+  const isFirst = (c: AdminCategory) => siblings(c)[0].id === c.id
+  const isLast = (c: AdminCategory) => siblings(c).at(-1)!.id === c.id
+
+  async function reorder(c: AdminCategory, direction: 'up' | 'down') {
+    busy.value = true
+    message.value = ''
+    try {
+      await $fetch(`/admin/api/categories/${c.id}/move`, { method: 'POST', body: { direction } })
+      await refresh()
+    } catch (e) {
+      messageIsError.value = true
+      message.value = `Fehler: ${errorMessage(e)}`
+    } finally {
+      busy.value = false
+    }
   }
 
   function startEdit(c: AdminCategory) {

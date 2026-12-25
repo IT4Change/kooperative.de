@@ -7,6 +7,7 @@ import { createMockDb } from '../../test/helpers/mock-db'
 import {
   loadAdminCategories,
   loadProductCategoryIds,
+  moveCategoryInOrder,
   setProductCategory,
   updateCategory,
 } from './categoryAdmin'
@@ -47,15 +48,16 @@ const row = (id: number, parent: number, name: string, sort: number | null = nul
 
 /** A slice of the real tree, in the SQL order (parent, sort_order, name). */
 const TREE: Row[] = [
-  row(21, 0, 'Bücher', 1),
-  row(24, 0, 'Papeterie', 5),
-  row(52, 0, 'Lebensmittel', 9),
-  row(29, 21, 'Karten', 4),
-  row(38, 24, 'Notizblocks', 1),
-  row(39, 24, 'Bücher', 2),
-  row(41, 24, 'Postkarten', 4),
-  row(54, 52, 'Bulgur', 1),
-  row(59, 52, 'Elixiere und Säfte', 2),
+  row(21, 0, 'Bücher', 10),
+  row(24, 0, 'Papeterie', 30),
+  row(52, 0, 'Lebensmittel', 80),
+  row(29, 21, 'Karten', 40),
+  row(41, 24, 'Postkarten', 10),
+  row(39, 24, 'Bücher', 30),
+  row(38, 24, 'Notizblocks', 40),
+  // A tie, as the legacy data is full of: the name decides.
+  row(54, 52, 'Bulgur', 0),
+  row(58, 52, 'Salze', 0),
 ]
 
 function treeDb(rows: Row[] = TREE, extra: Parameters<typeof createMockDb>[0] = []) {
@@ -77,19 +79,22 @@ beforeEach(() => {
 })
 
 describe('loadAdminCategories', () => {
-  it('lists the tree depth-first, siblings in storefront order', async () => {
-    const list = await loadAdminCategories(treeDb().pool)
+  it('lists the tree depth-first, siblings in the order of the query', async () => {
+    const db = treeDb()
 
+    const list = await loadAdminCategories(db.pool)
+
+    expect(db.sql(0)).toContain('ORDER BY c.parent_id, c.sort_order, cd.categories_name')
     expect(list.map((c) => [c.id, c.depth])).toStrictEqual([
       [21, 0],
       [29, 1],
       [24, 0],
-      [41, 1], // Postkarten first: the storefront order, not sort_order
+      [41, 1],
       [39, 1],
       [38, 1],
       [52, 0],
       [54, 1],
-      [59, 1],
+      [58, 1],
     ])
   })
 
@@ -110,13 +115,13 @@ describe('loadAdminCategories', () => {
     expect(list.find((c) => c.id === 24)?.productCount).toBe(0)
   })
 
-  it('flags what the storefront drops, but not a promoted subtree', async () => {
+  it('flags what the storefront drops', async () => {
     const list = await loadAdminCategories(treeDb().pool)
     const shown = Object.fromEntries(list.map((c) => [c.id, c.shownInStorefront]))
 
     expect(shown[52]).toBe(false)
     expect(shown[54]).toBe(false)
-    expect(shown[59]).toBe(true)
+    expect(shown[24]).toBe(true)
   })
 
   it('treats a row with a missing parent as top level', async () => {
@@ -182,7 +187,8 @@ describe('updateCategory', () => {
       db.pool,
       'categories',
       { categories_id: 29 },
-      { parent_id: 24, last_modified: expect.any(Date) },
+      // Behind Notizblocks (40), the last one in Papeterie so far.
+      { parent_id: 24, sort_order: 50, last_modified: expect.any(Date) },
       { remoteIp: '10.0.0.1' },
     )
     expect(invalidateCatalog).toHaveBeenCalledTimes(1)
@@ -220,7 +226,21 @@ describe('updateCategory', () => {
 
     expect(dbUpdate).toHaveBeenCalledTimes(1)
     expect(dbUpdate.mock.calls[0][1]).toBe('categories')
-    expect(dbUpdate.mock.calls[0][3]).toMatchObject({ parent_id: 0 })
+    expect(dbUpdate.mock.calls[0][3]).toMatchObject({ parent_id: 0, sort_order: 90 })
+  })
+
+  it('starts a category without siblings at the first step', async () => {
+    await updateCategory(treeDb().pool, 41, { parentId: 29 })
+
+    expect(dbUpdate.mock.calls[0][3]).toMatchObject({ parent_id: 29, sort_order: 10 })
+  })
+
+  it('counts a sibling without sort order as 0', async () => {
+    const rows = [row(1, 0, 'A', 10), row(2, 0, 'B', 20), row(3, 1, 'C', null)]
+
+    await updateCategory(treeDb(rows).pool, 2, { parentId: 1 })
+
+    expect(dbUpdate.mock.calls[0][3]).toMatchObject({ parent_id: 1, sort_order: 10 })
   })
 
   it('writes nothing when nothing changes', async () => {
@@ -298,6 +318,73 @@ describe('updateCategory', () => {
     ).rejects.toMatchObject({
       statusCode: 400,
       statusMessage: 'Am Zielort gibt es schon eine Kategorie „Postkarten“',
+    })
+  })
+})
+
+describe('moveCategoryInOrder', () => {
+  /** The sort_order each write set, keyed by category id. */
+  const written = () =>
+    Object.fromEntries(
+      dbUpdate.mock.calls.map((c) => [
+        (c[2] as { categories_id: number }).categories_id,
+        (c[3] as { sort_order: number }).sort_order,
+      ]),
+    )
+
+  it('swaps with the sibling above and renumbers', async () => {
+    const db = treeDb()
+
+    const result = await moveCategoryInOrder(db.pool, 39, 'up', { remoteIp: '10.0.0.1' })
+
+    expect(result).toStrictEqual({ changed: true })
+    // Postkarten 10, Bücher 30, Notizblocks 40 → Bücher, Postkarten, Notizblocks.
+    expect(written()).toStrictEqual({ 39: 10, 41: 20, 38: 30 })
+    expect(dbUpdate).toHaveBeenCalledWith(
+      db.pool,
+      'categories',
+      { categories_id: 39 },
+      { sort_order: 10, last_modified: expect.any(Date) },
+      { remoteIp: '10.0.0.1' },
+    )
+    expect(invalidateCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('swaps with the sibling below', async () => {
+    await moveCategoryInOrder(treeDb().pool, 21, 'down')
+
+    // Bücher 10, Papeterie 30, Lebensmittel 80 → Papeterie, Bücher, Lebensmittel.
+    expect(written()).toStrictEqual({ 24: 10, 21: 20, 52: 30 })
+  })
+
+  it('writes only the rows whose value changes', async () => {
+    const rows = [row(1, 0, 'A', 10), row(2, 0, 'B', 20), row(3, 0, 'C', 30)]
+
+    await moveCategoryInOrder(treeDb(rows).pool, 3, 'up')
+
+    expect(written()).toStrictEqual({ 3: 20, 2: 30 })
+  })
+
+  it('dissolves a tie, which a plain swap of values could not', async () => {
+    await moveCategoryInOrder(treeDb().pool, 58, 'up')
+
+    expect(written()).toStrictEqual({ 58: 10, 54: 20 })
+  })
+
+  it.each([
+    ['up', 21],
+    ['down', 52],
+  ] as const)('leaves the order alone when there is no further %s', async (direction, id) => {
+    const result = await moveCategoryInOrder(treeDb().pool, id, direction)
+
+    expect(result).toStrictEqual({ changed: false })
+    expect(dbUpdate).not.toHaveBeenCalled()
+    expect(invalidateCatalog).not.toHaveBeenCalled()
+  })
+
+  it('refuses an unknown category', async () => {
+    await expect(moveCategoryInOrder(treeDb().pool, 4711, 'up')).rejects.toMatchObject({
+      statusCode: 404,
     })
   })
 })
