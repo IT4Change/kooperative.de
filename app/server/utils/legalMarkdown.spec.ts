@@ -82,6 +82,67 @@ describe('renderLegalMarkdown', () => {
   })
 })
 
+/**
+ * For the editor's scroll sync, the preview tags every visible block with its
+ * first source line. The stored HTML — what both shops print — never carries it.
+ */
+describe('renderLegalMarkdown with source lines', () => {
+  const TEXT = [
+    '## Titel', // 0
+    '', // 1
+    'Absatz', // 2
+    'zweite Zeile', // 3
+    '', // 4
+    '- eins', // 5
+    '- zwei', // 6
+    '', // 7
+    '| A | B |', // 8
+    '|---|---|', // 9
+    '| 1 | 2 |', // 10
+    '', // 11
+    '> Zitat', // 12
+    '', // 13
+    '---', // 14
+    '', // 15
+    '```', // 16
+    'Code', // 17
+    '```', // 18
+    '', // 19
+    '    eingerückt', // 20
+  ].join('\n')
+
+  const lines = (html: string) =>
+    [...html.matchAll(/<(\w+)[^>]* data-line="(\d+)"/g)].map((m) => `${m[1]}:${m[2]}`)
+
+  it('tags headings, paragraphs, list items, table rows, quotes, rules and code', () => {
+    expect(lines(renderLegalMarkdown(TEXT, { sourceLines: true }))).toStrictEqual([
+      'h2:0',
+      'p:2',
+      'li:5',
+      'li:6',
+      'tr:8',
+      'tr:10',
+      'blockquote:12',
+      'p:12',
+      'hr:14',
+      // markdown-it puts a fence's attributes on the inner <code>; same top as <pre>.
+      'code:16',
+      'pre:20',
+    ])
+  })
+
+  it('skips the paragraphs a tight list does not render', () => {
+    const html = renderLegalMarkdown('- eins\n- zwei', { sourceLines: true })
+
+    expect(html).toBe('<ul>\n<li data-line="0">eins</li>\n<li data-line="1">zwei</li>\n</ul>\n')
+  })
+
+  it('leaves the stored rendering untouched', () => {
+    expect(renderLegalMarkdown(TEXT)).not.toContain('data-line')
+    expect(renderLegalMarkdown(TEXT, { sourceLines: false })).toBe(renderLegalMarkdown(TEXT))
+  })
+})
+
 describe('toAsciiEntities', () => {
   it('encodes by code point, so characters beyond the BMP stay one entity', () => {
     expect(toAsciiEntities('ä€🌻a')).toBe('&#228;&#8364;&#127803;a')
