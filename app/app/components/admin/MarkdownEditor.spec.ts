@@ -274,3 +274,146 @@ describe('preview', () => {
     expect(w.text()).not.toContain('Vorschau nicht verfügbar')
   })
 })
+
+/**
+ * Linked scrolling. happy-dom lays nothing out, so the geometry is given: every
+ * mirror row (one per source line) is 20 px tall, and a preview block sits at
+ * 40 px per source line — the preview is twice as tall as the text. The maths
+ * is useLinkedScroll's spec; this checks the wiring and the measuring, the
+ * real layout e2e/legal-editor.spec.ts.
+ */
+describe('linked scrolling', () => {
+  const TEXT = Array.from({ length: 30 }, (_, i) => `Zeile ${i}`).join('\n')
+  const HTML = Array.from({ length: 30 }, (_, i) => `<p data-line="${i}">Zeile ${i}</p>`).join('')
+
+  const box = (w: Wrapper) => w.get('[data-testid="md-preview-box"]').element as HTMLElement
+  const mirror = (w: Wrapper) => w.get('[data-testid="md-mirror"]').element as HTMLElement
+
+  function fakeLayout() {
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return [...this.parentElement!.children].indexOf(this) * 20
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, 'clientTop', 'get').mockReturnValue(0)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.dataset.testid === 'md-mirror' ? 600 : 1200
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const line = (this as HTMLElement).dataset.line
+      const scrolled = this.closest('[data-testid="md-preview-box"]')?.scrollTop ?? 0
+      const top = line === undefined ? 0 : Number(line) * 40 - scrolled
+      return { top } as DOMRect
+    })
+  }
+
+  async function mounted() {
+    fakeLayout()
+    answers = [{ html: HTML }]
+    const w = await mount(TEXT)
+    await vi.waitFor(() => {
+      expect(preview(w)).toBe(HTML)
+    })
+    await nextTick()
+    return w
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('measures on a mirror as wide as the textarea, one row per line', async () => {
+    const w = await mount('eins\n\ndrei')
+    fakeLayout()
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+
+    expect(mirror(w).style.width).toBe('400px')
+    // An empty line still needs a row with height.
+    expect([...mirror(w).children].map((row) => row.textContent)).toStrictEqual([
+      'eins',
+      '\u200b',
+      'drei',
+    ])
+  })
+
+  it('scrolls the preview along with the text', async () => {
+    const w = await mounted()
+
+    textarea(w).scrollTop = 200 // line 10
+    await w.get('textarea').trigger('scroll')
+
+    expect(box(w).scrollTop).toBe(400)
+  })
+
+  it('scrolls the text along with the preview', async () => {
+    const w = await mounted()
+
+    box(w).scrollTop = 800 // line 20
+    await w.get('[data-testid="md-preview-box"]').trigger('scroll')
+
+    expect(textarea(w).scrollTop).toBe(400)
+  })
+
+  it('brings the block of the caret into view when the caret moves', async () => {
+    const w = await mounted()
+    textarea(w).scrollTop = 100
+    select(w, TEXT.indexOf('Zeile 12'))
+
+    await w.get('textarea').trigger('keyup')
+
+    // Line 12: 240 px into the text, 140 px below the top of its view → the
+    // preview puts line 12 (480 px) 140 px below its top as well.
+    expect(box(w).scrollTop).toBe(340)
+  })
+
+  it('does the same on a click', async () => {
+    const w = await mounted()
+    select(w, TEXT.indexOf('Zeile 5'))
+
+    await w.get('textarea').trigger('click')
+
+    expect(box(w).scrollTop).toBe(100)
+  })
+
+  it('realigns with the caret when a new preview arrives while typing', async () => {
+    const w = await mounted()
+    textarea(w).focus()
+    select(w, TEXT.indexOf('Zeile 25'))
+    answers = [{ html: `${HTML}<p>neu</p>` }]
+
+    await w.get('textarea').setValue(`${TEXT}\n`)
+    select(w, TEXT.indexOf('Zeile 25'))
+    await vi.waitFor(() => {
+      expect(preview(w)).toContain('neu')
+    })
+    await nextTick()
+
+    expect(box(w).scrollTop).toBe(500)
+  })
+
+  it('realigns with the text position on a resize while not typing', async () => {
+    const w = await mounted()
+    textarea(w).scrollTop = 300
+
+    window.dispatchEvent(new Event('resize'))
+    await vi.waitFor(() => {
+      expect(box(w).scrollTop).toBe(600)
+    })
+  })
+
+  it('stops listening to resizes once gone', async () => {
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const w = await mount('x')
+
+    w.unmount()
+    unmount = null
+
+    expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
+  })
+})

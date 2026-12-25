@@ -198,11 +198,13 @@ describe('POST /admin/api/legal/[slug]/versions/[id]/activate', () => {
 })
 
 describe('POST /admin/api/legal/preview', () => {
-  it('renders like a save would, and lists the open placeholders', async () => {
+  it('renders like a save would, plus source lines for the scroll sync', async () => {
     await expect(
       callHandler(preview, { method: 'POST', body: { bodyMd: '## Hoster\n\n[[Name]]' } }),
     ).resolves.toStrictEqual({
-      html: '<h2>Hoster</h2>\n<p><mark class="legal-placeholder">[[Name]]</mark></p>\n',
+      html:
+        '<h2 data-line="0">Hoster</h2>\n' +
+        '<p data-line="2"><mark class="legal-placeholder">[[Name]]</mark></p>\n',
       placeholders: ['Name'],
     })
   })

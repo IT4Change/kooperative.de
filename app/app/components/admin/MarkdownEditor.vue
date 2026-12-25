@@ -21,15 +21,31 @@
           {{ action.label }}
         </button>
       </div>
-      <textarea
-        ref="textarea"
-        :value="modelValue"
-        aria-label="Text (Markdown)"
-        spellcheck="true"
-        lang="de"
-        class="w-full min-h-[480px] flex-1 p-3 font-mono text-[13px] leading-relaxed border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-[#00af8c]/40 focus:border-[#00af8c]"
-        @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-      />
+      <div class="relative">
+        <textarea
+          ref="textarea"
+          :value="modelValue"
+          aria-label="Text (Markdown)"
+          spellcheck="true"
+          lang="de"
+          class="block w-full h-[70vh] min-h-[480px] p-3 font-mono text-[13px] leading-relaxed border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-[#00af8c]/40 focus:border-[#00af8c]"
+          @input="onInput"
+          @scroll="sync.onSourceScroll"
+          @click="sync.followCaret"
+          @keyup="sync.followCaret"
+        />
+        <!-- Same width, font and padding as the textarea, one row per source
+             line: measures where each line starts once soft wraps are applied,
+             which the textarea itself does not reveal. -->
+        <div
+          ref="mirror"
+          aria-hidden="true"
+          data-testid="md-mirror"
+          class="absolute top-0 left-0 h-0 overflow-hidden invisible p-3 font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-words"
+        >
+          <div v-for="(line, i) in lines" :key="i">{{ line || '\u200b' }}</div>
+        </div>
+      </div>
       <p class="mt-1.5 text-[11px] text-gray-500">
         ## Überschrift · ### Unterüberschrift · **fett** · - Liste · [Text](https://…) ·
         Zeilenumbruch = neue Zeile · Leerzeile = neuer Absatz · [[Platzhalter]] wird gelb markiert.
@@ -42,7 +58,10 @@
         <span v-if="previewError" class="text-xs text-red-600">{{ previewError }}</span>
       </div>
       <div
-        class="border border-gray-200 rounded bg-white p-5 min-h-[480px] max-h-[70vh] overflow-y-auto"
+        ref="previewBox"
+        class="border border-gray-200 rounded bg-white p-5 h-[70vh] min-h-[480px] overflow-y-auto"
+        data-testid="md-preview-box"
+        @scroll="sync.onPreviewScroll"
       >
         <!-- Rendered by the server, exactly as saving would (see legalMarkdown.ts). -->
         <!-- eslint-disable-next-line vue/no-v-html -->
@@ -53,6 +72,10 @@
 </template>
 
 <script setup lang="ts">
+  import type { SyncPoint } from '~/composables/useLinkedScroll'
+
+  import { normalisePoints, useLinkedScroll } from '~/composables/useLinkedScroll'
+
   /**
    * A deliberately small Markdown editor: a textarea, a toolbar for the handful
    * of constructs a legal text needs, and a live preview. No editor library —
@@ -78,6 +101,56 @@
   ]
 
   const textarea = ref<HTMLTextAreaElement>()
+  const mirror = ref<HTMLElement>()
+  const previewBox = ref<HTMLElement>()
+
+  // --- Scroll sync -------------------------------------------------------------
+
+  const lines = computed(() => props.modelValue.split('\n'))
+
+  /** Top of every source line in the textarea's scroll content. */
+  function measureSource(): SyncPoint[] {
+    const box = mirror.value!
+    box.style.width = `${textarea.value!.clientWidth}px`
+    const rows = [...box.children] as HTMLElement[]
+    const points = rows.map((row, line) => ({ line, top: row.offsetTop }))
+    return normalisePoints(points, lines.value.length, box.scrollHeight)
+  }
+
+  /** Top of every tagged preview block in the preview's scroll content. */
+  function measurePreview(): SyncPoint[] {
+    const box = previewBox.value!
+    const origin = box.getBoundingClientRect().top - box.scrollTop + box.clientTop
+    const anchors = [...box.querySelectorAll<HTMLElement>('[data-line]')].map((el) => ({
+      line: Number(el.dataset.line),
+      top: el.getBoundingClientRect().top - origin,
+    }))
+    return normalisePoints(anchors, lines.value.length, box.scrollHeight)
+  }
+
+  const sync = useLinkedScroll({
+    source: { el: () => textarea.value, measure: measureSource },
+    preview: { el: () => previewBox.value, measure: measurePreview },
+    text: () => props.modelValue,
+    // Only asked by followCaret, which has checked the textarea is there.
+    caret: () => textarea.value!.selectionStart,
+  })
+
+  function onInput(event: Event) {
+    emit('update:modelValue', (event.target as HTMLTextAreaElement).value)
+    // The preview follows once it has re-rendered (see the watch below).
+  }
+
+  /**
+   * After every layout change: measure again, then line the preview up — with
+   * the caret while typing, with the textarea's scroll position otherwise.
+   */
+  async function realign() {
+    await nextTick()
+    sync.remeasure()
+    if (document.activeElement === textarea.value) sync.followCaret()
+    else sync.syncFromSource()
+  }
 
   /** Replaces the selection, then selects `select` (offsets within the inserted text). */
   function replaceSelection(
@@ -197,10 +270,18 @@
       }, 300)
     },
   )
+  watch(previewHtml, () => {
+    void realign()
+  })
+  function onResize() {
+    void realign()
+  }
   onMounted(() => {
     void renderPreview(props.modelValue)
+    window.addEventListener('resize', onResize)
   })
   onBeforeUnmount(() => {
     clearTimeout(timer)
+    window.removeEventListener('resize', onResize)
   })
 </script>
