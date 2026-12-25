@@ -41,16 +41,18 @@ UPDATE `categories` SET `sort_order` = 20 WHERE `categories_id` = 50;
 UPDATE `categories` SET `sort_order` = 30 WHERE `categories_id` = 27;
 UPDATE `categories` SET `sort_order` = 50 WHERE `categories_id` = 28;
 
--- Papeterie: Postkarten, (Planeten-)Karten, Buecher, Notizblocks, Poster.
+-- Papeterie: Postkarten, Buecher, Notizblocks, Poster, (Planeten-)Karten.
 UPDATE `categories` SET `sort_order` = 10 WHERE `categories_id` = 41;
 UPDATE `categories` SET `sort_order` = 30 WHERE `categories_id` = 39;
 UPDATE `categories` SET `sort_order` = 40 WHERE `categories_id` = 38;
 UPDATE `categories` SET `sort_order` = 50 WHERE `categories_id` = 40;
 
 -- Karten (29) zieht gerade von Buecher in die Papeterie um: je nachdem, wo sie
--- beim Deploy liegt, an ihren Platz in der jeweiligen Liste.
+-- beim Deploy liegt, an ihren Platz in der jeweiligen Liste (in der Papeterie
+-- hinter Poster; dorthin legt sie auch das Umhaengen im Admin, das ans Ende
+-- der neuen Geschwister sortiert).
 UPDATE `categories` SET `sort_order` = 40 WHERE `categories_id` = 29 AND `parent_id` = 21;
-UPDATE `categories` SET `sort_order` = 20 WHERE `categories_id` = 29 AND `parent_id` = 24;
+UPDATE `categories` SET `sort_order` = 60 WHERE `categories_id` = 29 AND `parent_id` = 24;
 
 -- Medien: Film, Musik, Sprache, Text.
 UPDATE `categories` SET `sort_order` = 10 WHERE `categories_id` = 37;
